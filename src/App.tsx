@@ -82,6 +82,7 @@ import {
   findBot,
   loadState,
   logIn,
+  recoverAccount,
   markCallsSeen,
   markRead,
   receiveMessages,
@@ -371,6 +372,10 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const [serverMode, setServerMode] = useState<"main" | "custom">("main")
   const [serverUrlInput, setServerUrlInput] = useState("")
+  const [recoverMode, setRecoverMode] = useState(false)
+  const [recoveryKeyInput, setRecoveryKeyInput] = useState("")
+  const [newPasswordInput, setNewPasswordInput] = useState("")
+  const [recoveryKeyShown, setRecoveryKeyShown] = useState<string | null>(null)
 
   const [selectedContact, setSelectedContact] = useState<string | null>(null)
   const [chatError, setChatError] = useState("")
@@ -567,6 +572,7 @@ export function App() {
       setAuthError(r.error)
       return
     }
+    if (r.recoveryKey) setRecoveryKeyShown(r.recoveryKey)
     apply(r.state)
     setUsername("")
     setPassword("")
@@ -586,6 +592,25 @@ export function App() {
     apply(r.state)
     setUsername("")
     setPassword("")
+  }
+
+  async function handleRecover() {
+    if (busy) return
+    setBusy(true)
+    setAuthError("")
+    const chosenServer = serverMode === "main" ? "" : serverUrlInput
+    const r = await recoverAccount(username, recoveryKeyInput, newPasswordInput, chosenServer)
+    setBusy(false)
+    if (r.error) {
+      setAuthError(r.error)
+      return
+    }
+    apply(r.state)
+    setUsername("")
+    setPassword("")
+    setRecoveryKeyInput("")
+    setNewPasswordInput("")
+    setRecoverMode(false)
   }
 
   async function setupAddContact(rawName: string): Promise<string | null> {
@@ -750,24 +775,63 @@ export function App() {
           </div>
         </header>
         <main className="app-main mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col pt-2 sm:pt-4 md:pt-6">
-          <AuthScreen
-            mode={mode}
-            username={username}
-            password={password}
-            error={authError}
-            busy={busy}
-            serverMode={serverMode}
-            serverUrl={serverUrlInput}
-            onMode={(next) => {
-              setMode(next)
-              setAuthError("")
-            }}
-            onUsername={setUsername}
-            onPassword={setPassword}
-            onServerMode={setServerMode}
-            onServerUrl={setServerUrlInput}
-            onSubmit={mode === "signup" ? () => void handleSignUp() : () => void handleLogin()}
-          />
+          {recoverMode ? (
+            <div className="relative z-10 mx-3 w-full max-w-md shrink-0 rounded-xl border bg-card/90 p-4 backdrop-blur sm:mx-4">
+              <h2 className="mb-2 text-lg font-semibold">Recover account</h2>
+              <p className="mb-3 text-sm text-muted-foreground">Use your recovery key to set a new password.</p>
+              <div className="flex flex-col gap-2">
+                <input className="rounded-md border bg-background px-2.5 py-2 text-sm" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" autoCapitalize="none" autoCorrect="off" />
+                <input className="rounded-md border bg-background px-2.5 py-2 text-sm" value={recoveryKeyInput} onChange={(e) => setRecoveryKeyInput(e.target.value)} placeholder="Recovery key" autoCapitalize="none" autoCorrect="off" />
+                <input type="password" className="rounded-md border bg-background px-2.5 py-2 text-sm" value={newPasswordInput} onChange={(e) => setNewPasswordInput(e.target.value)} placeholder="New password" />
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <label className="flex items-center gap-1 text-sm">
+                    <input type="radio" name="serverMode" checked={serverMode === "main"} onChange={() => setServerMode("main")} />
+                    Cloud.bell (cloud)
+                  </label>
+                  <label className="flex items-center gap-1 text-sm">
+                    <input type="radio" name="serverMode" checked={serverMode === "custom"} onChange={() => setServerMode("custom")} />
+                    Your server
+                  </label>
+                </div>
+                {serverMode === "custom" ? (
+                  <input className="rounded-md border bg-background px-2.5 py-2 text-sm" value={serverUrlInput} onChange={(e) => setServerUrlInput(e.target.value)} placeholder="https://your.relay.example" autoCapitalize="none" autoCorrect="off" />
+                ) : null}
+                {authError ? <p className="text-sm text-destructive">{authError}</p> : null}
+                <Button size="lg" onClick={() => void handleRecover()} disabled={busy}>
+                  {busy ? "Please wait…" : "Recover"}
+                </Button>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setRecoverMode(false); setAuthError("") }}>
+                  Back to sign in
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <AuthScreen
+              mode={mode}
+              username={username}
+              password={password}
+              error={authError}
+              busy={busy}
+              serverMode={serverMode}
+              serverUrl={serverUrlInput}
+              onMode={(next) => {
+                setMode(next)
+                setAuthError("")
+              }}
+              onUsername={setUsername}
+              onPassword={setPassword}
+              onServerMode={setServerMode}
+              onServerUrl={setServerUrlInput}
+              onSubmit={mode === "signup" ? () => void handleSignUp() : () => void handleLogin()}
+            />
+          )}
+          {!recoverMode && mode === "login" ? (
+            <div className="mx-3 mt-2 w-full max-w-md sm:mx-4">
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setRecoverMode(true); setAuthError("") }}>
+                Forgot password? Recover with recovery key
+              </Button>
+            </div>
+          ) : null}
         </main>
       </div>
     )
@@ -1204,6 +1268,22 @@ export function App() {
           ) : null}
         </main>
       </div>
+
+      {recoveryKeyShown ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="w-full max-w-md">
+            <CardHeader>
+              <CardTitle>Save your recovery key</CardTitle>
+              <CardDescription>Store this key somewhere safe. You need it to recover your account if you forget your password.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              <code className="break-all rounded-md border bg-muted/40 p-2 text-xs">{recoveryKeyShown}</code>
+              <Button onClick={() => { void navigator.clipboard?.writeText(recoveryKeyShown); }} variant="outline" size="sm">Copy</Button>
+              <Button onClick={() => setRecoveryKeyShown(null)}>I have saved it</Button>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
 
       {aboutOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">

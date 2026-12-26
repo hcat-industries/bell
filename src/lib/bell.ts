@@ -379,6 +379,13 @@ async function sealBackup(state: BellState): Promise<BackupEnvelope> {
   }
 }
 
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", utf8.encode(text) as unknown as BufferSource)
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+}
+
 /** Push the password-encrypted state to the Relay. Failures are not fatal. */
 export async function syncBackup(state: BellState): Promise<void> {
   const account = state.account
@@ -405,7 +412,7 @@ export async function signUp(
   username: string,
   password: string,
   serverUrl: string,
-): Promise<{ state: BellState; error?: string }> {
+): Promise<{ state: BellState; error?: string; recoveryKey?: string }> {
   const base = normalizeServer(serverUrl)
   const name = username.trim().toLowerCase().split("@")[0]
   if (!/^[a-z0-9_]{3,24}$/.test(name)) {
@@ -456,6 +463,22 @@ export async function signUp(
     help: publicBot.botHelp || "",
   }
   draft.bot = bot
+  // Generate a recovery key so the user can reset their password later.
+  const recoveryKey = Array.from(randomBytesOf(16))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+  const recoverySaltBytes = randomBytesOf(16)
+  const recoverySalt = b64u.encode(recoverySaltBytes)
+  const recoveryDerived = await deriveBackupKey(recoveryKey, recoverySalt, BACKUP_ITERATIONS)
+  const backupKeyBytes = b64u.decode(draft.backupKey)
+  const wrapNonce = randomBytesOf(24)
+  const wrapped = xchachaSeal(recoveryDerived, wrapNonce, backupKeyBytes, BACKUP_AD)
+  const recoveryWrappedKey = JSON.stringify({
+    nonce: b64u.encode(wrapNonce),
+    ciphertext: b64u.encode(wrapped),
+  })
+  const recoveryKeyHash = await sha256Hex(recoveryKey)
+
   const backup = await sealBackup(draft)
 
   let res: Response
@@ -463,7 +486,7 @@ export async function signUp(
     res = await fetch(base + "/v1/accounts", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: name, password, userId: identity.userId, bundle, backup }),
+      body: JSON.stringify({ username: name, password, userId: identity.userId, bundle, backup, recoveryKeyHash, recoverySalt, recoveryWrappedKey }),
     })
   } catch {
     return { state: emptyState(base), error: "Cannot reach the server. Check the server address." }
@@ -503,7 +526,7 @@ export async function signUp(
   }
 
   saveState(next)
-  return { state: next }
+  return { state: next, recoveryKey }
 }
 
 export async function logIn(
@@ -590,6 +613,142 @@ export async function logIn(
   }
   saveState(state)
   return { state }
+}
+
+export async function recoverAccount(
+  username: string,
+  recoveryKey: string,
+  newPassword: string,
+  serverUrl: string,
+): Promise<{ state: BellState; error?: string }> {
+  const base = normalizeServer(serverUrl)
+  const name = username.trim().toLowerCase().split("@")[0]
+  if (!name || !recoveryKey || newPassword.length < 4) {
+    return { state: emptyState(base), error: "Username, recovery key and a 4+ character password are required." }
+  }
+
+  // Step 1: verify recovery key and fetch old backup.
+  let verifyRes: Response
+  try {
+    verifyRes = await fetch(base + "/v1/auth/recover/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: name, recoveryKey }),
+    })
+  } catch {
+    return { state: emptyState(base), error: "Cannot reach the server." }
+  }
+  const verifyData = (await verifyRes.json().catch(() => ({}))) as {
+    username?: string
+    userId?: string
+    backup?: BackupEnvelope | null
+    recoveryWrappedKey?: string | null
+    recoverySalt?: string | null
+    admin?: boolean
+    error?: string
+  }
+  if (!verifyRes.ok || typeof verifyData.userId !== "string" || !verifyData.backup || !verifyData.recoveryWrappedKey || !verifyData.recoverySalt) {
+    return { state: emptyState(base), error: verifyData.error ?? "Could not verify the recovery key." }
+  }
+
+  // Unwrap the backup key with the recovery key.
+  let oldBackupKey: Uint8Array
+  try {
+    const wrapped = JSON.parse(verifyData.recoveryWrappedKey) as { nonce: string; ciphertext: string }
+    const recoveryDerived = await deriveBackupKey(recoveryKey, verifyData.recoverySalt, BACKUP_ITERATIONS)
+    const plain = xchachaOpen(
+      recoveryDerived,
+      b64u.decode(wrapped.nonce),
+      b64u.decode(wrapped.ciphertext),
+      BACKUP_AD,
+    )
+    oldBackupKey = plain
+  } catch {
+    return { state: emptyState(base), error: "Could not open the recovery data." }
+  }
+
+  // Decrypt the old backup.
+  const backup = verifyData.backup
+  let payload: BackupPayload
+  try {
+    const plain = xchachaOpen(
+      oldBackupKey,
+      b64u.decode(backup.nonce),
+      b64u.decode(backup.ciphertext),
+      BACKUP_AD,
+    )
+    payload = JSON.parse(utf8.decode(plain)) as BackupPayload
+    if (payload.v !== 1 || payload.userId !== verifyData.userId) throw new Error("bad")
+  } catch {
+    return { state: emptyState(base), error: "Could not open your saved data." }
+  }
+
+  // Build new state with new password.
+  const newSalt = b64u.encode(randomBytesOf(16))
+  const newKey = await deriveBackupKey(newPassword, newSalt, BACKUP_ITERATIONS)
+  const account: Account = {
+    username: verifyData.username ?? name,
+    userId: verifyData.userId,
+    identity: payload.identity,
+    prekeys: payload.prekeys,
+    token: "",
+  }
+  const draft: BellState = {
+    serverUrl: base,
+    account,
+    backupSalt: newSalt,
+    backupIterations: BACKUP_ITERATIONS,
+    backupKey: b64u.encode(newKey),
+    contacts: payload.contacts ?? [],
+    sessions: payload.sessions ?? {},
+    messages: payload.messages ?? [],
+    moments: payload.moments ?? [],
+    callHistory: payload.callHistory ?? [],
+    spaces: payload.spaces ?? [],
+    aiKey: payload.aiKey ?? "",
+    aiProvider: payload.aiProvider ?? "",
+    setupDone: payload.setupDone !== false,
+    bot: payload.bot,
+    bots: payload.bots ?? [],
+    seenUpdates: payload.seenUpdates ?? [],
+    hiddenContacts: payload.hiddenContacts ?? [],
+    lastRead: payload.lastRead ?? {},
+    callsSeenAt: payload.callsSeenAt ?? 0,
+    invites: [],
+  }
+  const publicBot = await fetchPublicSettings(base)
+  const bot: BotConfig = {
+    username: (publicBot.botUsername || draft.bot?.username || "gabz").trim().toLowerCase(),
+    name: publicBot.botName || draft.bot?.name || "Bell Bot",
+    avatar: publicBot.botAvatar || draft.bot?.avatar || "",
+    welcome: publicBot.botWelcome || draft.bot?.welcome || "Welcome to Bell",
+    help: publicBot.botHelp || draft.bot?.help || "",
+  }
+  draft.bot = bot
+  const newBackup = await sealBackup(draft)
+
+  // Step 2: complete recovery on server.
+  let completeRes: Response
+  try {
+    completeRes = await fetch(base + "/v1/auth/recover/complete", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: name, recoveryKey, password: newPassword, backup: newBackup }),
+    })
+  } catch {
+    return { state: emptyState(base), error: "Cannot reach the server." }
+  }
+  const completeData = (await completeRes.json().catch(() => ({}))) as { token?: string; admin?: boolean; error?: string }
+  if (!completeRes.ok || typeof completeData.token !== "string") {
+    return { state: emptyState(base), error: completeData.error ?? "Could not complete recovery." }
+  }
+
+  const next: BellState = {
+    ...draft,
+    account: { ...account, token: completeData.token, admin: Boolean(completeData.admin) || account.username === "gabz" },
+  }
+  saveState(next)
+  return { state: next }
 }
 
 /** Mark the first-run setup as finished and save the change to the backup. */
