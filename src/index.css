@@ -55,7 +55,7 @@
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
+    --primary: oklch(0.52 0.21 268);
     --primary-foreground: oklch(0.985 0 0);
     --secondary: oklch(0.97 0 0);
     --secondary-foreground: oklch(0.205 0 0);
@@ -90,8 +90,8 @@
     --card-foreground: oklch(0.985 0 0);
     --popover: oklch(0.205 0 0);
     --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
+    --primary: oklch(0.7 0.16 268);
+    --primary-foreground: oklch(0.16 0.03 268);
     --secondary: oklch(0.269 0 0);
     --secondary-foreground: oklch(0.985 0 0);
     --muted: oklch(0.269 0 0);
@@ -117,14 +117,73 @@
     --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* Themes */
+html[data-theme="ocean"] { --primary: oklch(0.55 0.18 230); --ring: oklch(0.55 0.18 230); }
+html[data-theme="sunset"] { --primary: oklch(0.62 0.2 30); --ring: oklch(0.62 0.2 30); }
+html[data-theme="forest"] { --primary: oklch(0.55 0.16 150); --ring: oklch(0.55 0.16 150); }
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
     }
-  body {
-    @apply bg-background text-foreground;
-    }
   html {
     @apply font-sans;
+    -webkit-text-size-adjust: 100%;
     }
+  body {
+    @apply bg-background text-foreground;
+    overflow: hidden;
+    }
+  /* Keep form fields at 16px on phones so mobile browsers do not zoom on focus. */
+  @media (max-width: 639px) {
+    input, textarea, select {
+      font-size: 16px;
+    }
+  }
+}
+
+/* Keep content clear of notches and home indicators in standalone mode. */
+@layer components {
+  .app-header {
+    padding-top: max(0.625rem, env(safe-area-inset-top));
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+    padding-bottom: 0.625rem;
+    padding-left: max(0.75rem, env(safe-area-inset-left));
+  }
+
+  @media (min-width: 640px) {
+    .app-header {
+      padding-right: max(1rem, env(safe-area-inset-right));
+      padding-left: max(1rem, env(safe-area-inset-left));
+    }
+  }
+
+  @media (min-width: 768px) {
+    .app-header {
+      padding-right: max(1.5rem, env(safe-area-inset-right));
+      padding-left: max(1.5rem, env(safe-area-inset-left));
+    }
+  }
+
+  .app-main {
+    padding-right: max(0.5rem, env(safe-area-inset-right));
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    padding-left: max(0.5rem, env(safe-area-inset-left));
+  }
+
+  @media (min-width: 640px) {
+    .app-main {
+      padding-right: max(1rem, env(safe-area-inset-right));
+      padding-bottom: max(1rem, env(safe-area-inset-bottom));
+      padding-left: max(1rem, env(safe-area-inset-left));
+    }
+  }
+
+  @media (min-width: 768px) {
+    .app-main {
+      padding-right: max(1.5rem, env(safe-area-inset-right));
+      padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+      padding-left: max(1.5rem, env(safe-area-inset-left));
+    }
+  }
 }
