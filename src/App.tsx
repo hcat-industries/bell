@@ -92,6 +92,7 @@ import {
   sendInvite,
   sendSpaceInvite,
   setNickname,
+  syncBackup,
   signUp,
   toggleHidden,
   totalUnread,
@@ -405,6 +406,7 @@ export function App() {
     saveState(next)
     stateRef.current = next
     setState(next)
+    void syncBackup(next)
   }
 
   function handleReset() {
@@ -1198,7 +1200,7 @@ export function App() {
           ) : null}
 
           {tab === "admin" && isAdmin ? (
-            <AdminPanel state={state} />
+            <AdminPanel state={state} onApply={apply} />
           ) : null}
         </main>
       </div>

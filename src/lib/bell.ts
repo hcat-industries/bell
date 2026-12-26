@@ -380,7 +380,7 @@ async function sealBackup(state: BellState): Promise<BackupEnvelope> {
 }
 
 /** Push the password-encrypted state to the Relay. Failures are not fatal. */
-async function syncBackup(state: BellState): Promise<void> {
+export async function syncBackup(state: BellState): Promise<void> {
   const account = state.account
   if (!account || !state.backupKey) return
   try {

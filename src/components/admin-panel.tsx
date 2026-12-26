@@ -48,7 +48,7 @@ interface BotUpdate {
   at: number
 }
 
-export function AdminPanel({ state }: { state: BellState }) {
+export function AdminPanel({ state, onApply }: { state: BellState; onApply?: (next: BellState) => void }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState("")
@@ -231,7 +231,7 @@ export function AdminPanel({ state }: { state: BellState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, state.account?.token])
 
-  async function save(patch: Record<string, string>) {
+  async function save(patch: Record<string, string>): Promise<boolean> {
     setSaving(true)
     setMsg("")
     try {
@@ -246,8 +246,10 @@ export function AdminPanel({ state }: { state: BellState }) {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error ?? "Save failed")
       setMsg("Saved.")
+      return true
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Save failed")
+      return false
     } finally {
       setSaving(false)
     }
@@ -360,7 +362,19 @@ export function AdminPanel({ state }: { state: BellState }) {
           <Button
             size="sm"
             className="w-fit"
-            onClick={() => void save({ botUsername, botName, botAvatar, botWelcome, botHelp })}
+            onClick={async () => {
+              const ok = await save({ botUsername, botName, botAvatar, botWelcome, botHelp })
+              if (ok && onApply) {
+                const bot = {
+                  username: botUsername.trim().toLowerCase(),
+                  name: botName,
+                  avatar: botAvatar,
+                  welcome: botWelcome,
+                  help: botHelp,
+                }
+                onApply({ ...state, bot })
+              }
+            }}
             disabled={saving}
           >
             <UploadIcon data-icon="inline-start" />
